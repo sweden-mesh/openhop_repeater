@@ -11,6 +11,8 @@ import paho.mqtt.client as mqtt
 from repeater import __version__
 from repeater.presets import get_preset
 
+from . import mqtt_gdpr
+
 # Try to import paho-mqtt error code mappings
 try:
     from paho.mqtt.reasoncodes import ReasonCode
@@ -196,6 +198,7 @@ class _BrokerConnection:
         on_connect_callback: Optional[Callable] = None,
         on_disconnect_callback: Optional[Callable] = None,
         usage_recorder: Callable | None = None,
+        withhold_email: bool = False,
     ):
         from .network_usage import broker_identity
 
@@ -208,6 +211,9 @@ class _BrokerConnection:
         self.jwt_expiry_minutes = jwt_expiry_minutes
         self.email = email
         self.owner = owner
+        # gdpr.broker_email off: no email claim in the login token. The owner
+        # claim stays; brokers may use it to register the node.
+        self.withhold_email = withhold_email
         self.node_name = node_name
         self.broker_index = broker_index
         self._on_connect_callback = on_connect_callback
@@ -328,6 +334,8 @@ class _BrokerConnection:
         else:
             payload["email"] = ""
             payload["owner"] = ""
+        if self.withhold_email:
+            payload.pop("email")
 
         self._last_jwt_claims = {
             "aud": payload.get("aud"),
@@ -707,6 +715,10 @@ class MeshCoreToMqttPusher:
             config
         )
 
+        # What the node withholds from MQTT. No section forwards everything.
+        node_mqtt = config.get("mqtt_brokers", config.get("letsmesh", {})) or {}
+        self.gdpr = mqtt_gdpr.parse_settings(node_mqtt.get("gdpr"))
+
         # Initialize brokers list
         mqtt_brokers_config = config.get("mqtt_brokers", {})
         letsmesh_config = config.get("letsmesh", {})
@@ -784,6 +796,7 @@ class MeshCoreToMqttPusher:
                 on_connect_callback=self._on_broker_connected,
                 on_disconnect_callback=self._on_broker_disconnected,
                 usage_recorder=usage_recorder,
+                withhold_email=self.gdpr.withholds("broker_email"),
             )
             self.connections.append(conn)
 
@@ -1000,7 +1013,19 @@ class MeshCoreToMqttPusher:
         }
 
     def publish_packet(self, pkt: dict, subtopic="packets", retain=False):
+        if self.gdpr.active and "raw" in pkt:
+            pkt = mqtt_gdpr.filter_packet(pkt, self.gdpr, bytes.fromhex(self.public_key))
+            if pkt is None:
+                # Withheld: it looks exactly like a packet this node did not hear.
+                _trace("Withheld a packet from MQTT (gdpr)")
+                return []
         return self.publish(subtopic, self._process_packet(pkt), retain)
+
+    def _gdpr_payload(self, payload: dict) -> dict:
+        """``extra.hash_names``: ``origin`` becomes the node key's first 6 bytes."""
+        if "origin" in payload and self.gdpr.withholds("extra.hash_names"):
+            return {**payload, "origin": mqtt_gdpr.hashed_origin(self.public_key)}
+        return payload
 
     def publish_raw_data(self, raw_hex: str, subtopic="raw", retain=False):
         pkt = {"type": "raw", "data": raw_hex, "bytes": len(raw_hex) // 2}
@@ -1060,6 +1085,10 @@ class MeshCoreToMqttPusher:
 
         if location:
             status["location"] = location
+
+        gdpr = mqtt_gdpr.status_object(self.gdpr)
+        if gdpr:
+            status["gdpr"] = gdpr
 
         return self.publish("status", status, retain=True, qos=1)
 
@@ -1131,6 +1160,7 @@ class MeshCoreToMqttPusher:
 
     def publish(self, subtopic: str, payload: dict, retain: bool = False, qos: int = 0):
         """Publish message to all connected brokers"""
+        payload = self._gdpr_payload(payload)
         message = json.dumps(payload)
 
         # _BrokerConnection now handles topic prefixing, so we only log the subtopic here
@@ -1189,6 +1219,7 @@ class MeshCoreToMqttPusher:
         the table is a periodic snapshot, so a stale retained copy would outlive
         its usefulness, but it is infrequent enough to be worth delivering once.
         """
+        payload = self._gdpr_payload(payload)
         message = json.dumps(payload)
         neighbor_count = len(payload.get("neighbors", []))
         logger.debug(
@@ -1234,6 +1265,12 @@ class MeshCoreToMqttPusher:
         family brokers (letsmesh, waev, meshcoretomqtt) intentionally skip these
         topics today.
         """
+        if subtopic == "advert":
+            payload = mqtt_gdpr.filter_advert_record(payload, self.gdpr)
+            if payload is None:
+                _trace("Withheld an advert from MQTT (gdpr)")
+                return []
+        payload = self._gdpr_payload(payload)
         message = json.dumps(payload)
 
         # _BrokerConnection now handles topic prefixing, so we only log the subtopic here

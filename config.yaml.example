@@ -813,6 +813,35 @@ mqtt_brokers:
   email: ""
   brokers: []
 
+  # Personal data withheld from MQTT (the "gdpr" switches). Every switch forwards
+  # by default; with no gdpr block the node publishes exactly what it did before.
+  # Only MQTT is affected: the radio hears, relays and answers as before.
+  # A withheld packet is not published at all; a forwarded one is never edited
+  # inside its payload, so its hash still matches other observers' copies.
+  # The status message gains a "gdpr" object naming what is withheld.
+  # gdpr:
+  #   enable: false                    # true = every standard switch below withholds,
+  #                                    # then set any of them back on its own
+  #   forward_public: true             # GRP_TXT/GRP_DATA on the Public channel
+  #   forward_hash_channels: true      # ...on the hashtag channels listed in `channels`
+  #   channels: []                     # up to 8, e.g. ["#test", "#jkp"]; key = sha256(name)[0:16]
+  #   forward_private_channels: true   # ...on any channel whose key is not known here
+  #   forward_positions: true          # adverts with a position from companions and sensors
+  #   forward_direct: true             # TXT_MSG, ANON_REQ, ACK, PATH, multipart ACKs
+  #   forward_unknown: true            # MULTIPART, RAW_CUSTOM, reserved types
+  #   broker_email: true               # the email claim in the broker login token
+  #   extra:
+  #     enable: false                  # true = every extra switch below withholds
+  #     forward_wardriving: true       # the #wardriving channel (built in, not listed)
+  #     hash_names: false              # true = origin becomes the first 6 key bytes, hex
+  #     forward_path: true             # the relay path in raw (len corrected, hash unchanged)
+  #     forward_signal: true           # SNR, RSSI and score
+  #     forward_companion_adverts: true  # every companion advert, with or without position
+  #     forward_telemetry: true        # REQ and RESPONSE
+  #     forward_trace: true            # TRACE (also withheld by forward_path/forward_signal off)
+  #     forward_discovery: true        # CONTROL
+  # A gdpr block that cannot be read withholds everything until it is fixed.
+
   # Periodic neighbours publication (the "neighbors" topic).
   #
   # Each cycle runs a zero-hop node-discovery broadcast to refresh the neighbour
