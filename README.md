@@ -12,6 +12,8 @@ and packet-forwarding policies, powered by [openHop Core](https://github.com/ope
 
 Formerly `pyMC_Repeater` built on `pyMC_core`.
 
+> This fork's gdpr branch: optional switches that withhold personal data from MQTT. To test it, see [GDPR-TESTING.md](GDPR-TESTING.md).
+
 openHop Repeater is designed to run continuously on low-power Linux hardware such
 as Raspberry Pi-class devices, Proxmox LXC containers, and network-attached
 radio modems. It forwards LoRa packets, exposes a web dashboard, and provides
